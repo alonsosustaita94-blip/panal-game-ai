@@ -85,6 +85,28 @@
   api.stop = async () => { on = false; try { rec && rec.stop(); } catch (e) {} };
   return Object.freeze(api);
  }
+
+ // ---- cuenta de Google y progreso en la nube ----
+ let acct = null; try { acct = JSON.parse(localStorage.getItem('panal-account') || 'null'); } catch (e) {}
+ let cfg = null;
+ const AUTH = {
+  get account() { return acct; },
+  async config() { if (!cfg) { try { cfg = await (await fetch(API + '/api/config')).json(); } catch (e) { cfg = {}; } } return cfg; },
+  async loginGoogle(credential) {
+   const r = await call('POST', 'auth/google', {credential});
+   if (r.id !== me.id) { // la cuenta ya existía: este dispositivo pasa a usar ese jugador
+    try { await call('DELETE', 'ranking/' + me.id); } catch (e) {}
+    me = {id: r.id, key: r.key}; localStorage.setItem('panal-player', JSON.stringify(me));
+   }
+   acct = {email: r.email, at: Date.now()}; localStorage.setItem('panal-account', JSON.stringify(acct));
+   return {isNew: r.isNew, switched: !!r.key};
+  },
+  logout() { acct = null; localStorage.removeItem('panal-account'); try { window.google && google.accounts.id.disableAutoSelect(); } catch (e) {} },
+  async cloudGet() { const r = await call('GET', 'save/' + me.id); return r.data; },
+  async cloudPut(state) { const r = await call('PUT', 'save/' + me.id, {state}); acct && (acct.sync = r.at, localStorage.setItem('panal-account', JSON.stringify(acct))); return r.at; },
+  cloudBeacon(state) { try { fetch(API + '/api/save/' + me.id, {method: 'PUT', keepalive: true, headers: {'Content-Type': 'application/json', 'X-Player': me.id + ':' + me.key}, body: JSON.stringify({state})}); } catch (e) {} }
+ };
+ window.PANAL_AUTH = AUTH;
  const DICT = dictation();
  const user = Object.freeze({id: async () => me.id});
  window.claude = Object.freeze({use: name => Promise.resolve(name === 'db' ? db : name === 'user' ? user : name === 'dictation' ? DICT : null)});

@@ -94,7 +94,7 @@ function load() {
   return shiftOld(s);
  } catch (e) { return null; }
 }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} gaSync(); }
 function toast(m, ic) { const t = $('#toast'); t.innerHTML = (ic ? `<img src="${A(ic)}" alt="">` : '') + `<span></span>`; t.lastChild.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 3000); }
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 
@@ -277,7 +277,7 @@ function hub(t) {
  show('hub');
  if (tab === 'map' && dailyReady && !dailyShown) { dailyShown = true; setTimeout(dailyModal, 400); }
  if (tab === 'map' && !(document.getElementById('bpv') && !document.getElementById('bpv').hidden)) bpCheck();
- ntSync(); fbFlush(); fbProbe(); if (tab === 'map') { fbMaybe(); ntMaybeAsk(); }
+ ntSync(); fbFlush(); fbProbe(); gaMount(); if (tab === 'map') { fbMaybe(); ntMaybeAsk(); }
 }
 function tabMap() {
  const nx = nextMission(), allDone = P.slice(0, NP).every((_, i) => power(i));
@@ -400,6 +400,7 @@ function tabMe() {
  $('#hubB').innerHTML = `<h1>${S.name ? `Piloto ${esc(S.name)}` : 'Perfil de piloto'}</h1><div class="mapg" style="margin-top:16px"><div style="display:grid;gap:14px;align-content:start">
   <button class="card bpcard" data-act="bp"><span class="bpc-av">${beeAv(S.skin, S.acc)}</span><div><small>Ficha de ${esc(bpS().nick || 'Bee.AI')}</small><h3>PODER ${bpFmt(bpPower())}</h3><p class="small">Nivel ${bpLv()} · ${BPE[bpS().evo].n} · ${bpPolen()} de polen</p></div><span class="btn sm">Ver ficha</span></button>
   ${fbCard()}
+  ${gaCard()}
   ${rankCard()}
   <div class="card"><h3>Poderes</h3><p style="margin-bottom:10px">Vence al jefe de cada planeta para desbloquear su poder. Se activan solos.</p><div style="display:grid;gap:8px">${P.map((p, i) => p.secret && !planetOpen(i) ? '' : `<div class="pw${power(i) ? '' : ' lkd'}"><span class="pl${p.ring ? ' ring' : ''}" style="${plStyle(p)}"></span><div><h3>${p.power[0]}</h3><p>${power(i) ? p.power[1] : `Vence a ${p.boss} en ${p.n}`}</p></div></div>`).join('')}</div></div>
   <div class="card"><h3>Estadísticas</h3><div class="kv"><div><b>${nMs()}/${TOTM}</b><span>misiones completadas</span></div><div><b>${totStars()}/${TOTS}</b><span>estrellas</span></div><div><b>${S.life}</b><span>miel ganada en total</span></div><div><b>${S.st.flights}</b><span>vuelos terminados</span></div><div><b>${S.st.quiz}</b><span>mejor quiz relámpago</span></div><div><b>${S.st.combo}</b><span>mejor combo</span></div><div><b>${S.st.chests}</b><span>cofres abiertos</span></div><div><b>${liveStreak()}</b><span>días de racha</span></div></div></div>
@@ -1601,6 +1602,82 @@ function fbAdminView() {
 }
 const fbCard = () => `<div class="card fbcard"><img src="${A('bee-think')}" alt="" class="skin"><div><h3>Tu opinión cuenta</h3><p class="small">Dinos qué te gusta y qué mejorarías.${fbS().n ? ` Has enviado ${fbS().n}.` : ' La primera vale +30 de miel.'}</p></div><button class="btn sm cy" data-act="fbmine">Opinar</button>${fbAdmin ? `<button class="btn sm gold" data-act="fbadmin">Ver opiniones (${(fbRows || []).reduce((a, r) => a + (r.items || []).length, 0)})</button>` : ''}</div>`;
 
+/* ================= Cuenta de Google y nube ================= */
+// Solo en el sitio propio (juego.panallabs.com.mx). Dentro de Claude no aparece.
+const GA = () => window.PANAL_AUTH && window.PANAL_SELFHOST && !window.PANAL_SELFHOST.app ? window.PANAL_AUTH : null;
+let gaCid = null, gaGis = null, gaT = null, gaBusy = false;
+function gaLoad() { // carga el botón oficial de Google una sola vez
+ if (gaGis) return gaGis;
+ gaGis = (async () => {
+  const c = await GA().config(); gaCid = c.googleClientId || '';
+  if (!gaCid) return false;
+  await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.async = true; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+  google.accounts.id.initialize({client_id: gaCid, callback: gaCallback, ux_mode: 'popup', auto_select: false, cancel_on_tap_outside: true});
+  return true;
+ })().catch(() => false);
+ return gaGis;
+}
+async function gaMount() { // pinta el botón donde haya un hueco .gabtn
+ const slots = [...document.querySelectorAll('.gabtn:not([data-on])')]; if (!slots.length || !GA()) return;
+ if (!(await gaLoad())) { slots.forEach(el => { el.closest('.gacard')?.setAttribute('hidden', ''); }); return; }
+ slots.forEach(el => { el.dataset.on = 1; google.accounts.id.renderButton(el, {theme: 'filled_blue', size: 'large', text: 'continue_with', shape: 'pill', locale: 'es', width: Math.min(320, el.clientWidth || 300)}); });
+}
+const gaSum = st => ({ms: Object.values(st.ms || {}).filter(v => v > 0).length, xp: st.xp | 0, honey: st.honey | 0, name: st.name || ''});
+async function gaCallback(resp) {
+ if (gaBusy) return; gaBusy = true;
+ try {
+  const r = await GA().loginGoogle(resp.credential);
+  const cloud = await GA().cloudGet().catch(() => null), loc = gaSum(S);
+  if (cloud && cloud.state && cloud.state.ms) {
+   const cs = gaSum(cloud.state);
+   if (loc.ms === 0 && loc.xp === 0) return gaApply(cloud.state, r.switched);
+   if (cs.ms === loc.ms && cs.xp === loc.xp) { toast('¡Sesión iniciada! Tu progreso ya está en la nube.', 'bee-wave'); if (r.switched) location.reload(); else hub(); return; }
+   const when = new Date(cloud.at).toLocaleString('es-MX', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
+   window.__gaCloud = cloud.state; window.__gaSw = r.switched;
+   modal(`<div class="gam"><h2>¿Con qué progreso sigues?</h2><p class="mute">Tu cuenta ya tenía una partida guardada.</p>
+    <div class="gaopts"><button class="gaopt" data-act="gacloud"><b>☁️ La de la nube</b><span>${cs.ms} misiones · ${cs.xp} XP · ${cs.honey} de miel</span><small>Guardada el ${when}</small></button>
+    <button class="gaopt" data-act="galocal"><b>📱 La de este dispositivo</b><span>${loc.ms} misiones · ${loc.xp} XP · ${loc.honey} de miel</span><small>Reemplaza la de la nube</small></button></div></div>`);
+   return;
+  }
+  await GA().cloudPut(S);
+  toast(r.isNew ? '¡Listo! Tu progreso ya se guarda en la nube.' : '¡Sesión iniciada!', 'bee-wave');
+  if (r.switched) location.reload(); else if (!$('#hub').hidden) hub(); else { S.onb = 1; S.seen = true; save(); hub('map'); }
+ } catch (e) { toast('No se pudo iniciar sesión con Google. Intenta de nuevo.'); }
+ finally { gaBusy = false; }
+}
+function gaApply(state, reload) {
+ if (importCode('PANAL1.' + btoa(unescape(encodeURIComponent(JSON.stringify(state)))))) { toast('¡Progreso recuperado de la nube!', 'trophy'); if (reload) location.reload(); else hub('map'); }
+ else toast('No pude leer el progreso de la nube.');
+}
+function gaSync() { // guarda en la nube unos segundos después de cada cambio
+ if (!GA() || !GA().account) return;
+ clearTimeout(gaT); gaT = setTimeout(() => GA().cloudPut(S).catch(() => {}), 15000);
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden && GA() && GA().account) { clearTimeout(gaT); GA().cloudBeacon(S); } });
+function gaAct(a) {
+ switch (a) {
+  case 'gacloud': closeModal(); gaApply(window.__gaCloud, window.__gaSw); break;
+  case 'galocal': closeModal(); GA().cloudPut(S).then(() => { toast('Guardamos este progreso en la nube.', 'bee-wave'); window.__gaSw ? location.reload() : hub(); }); break;
+  case 'gaout': GA().logout(); toast('Sesión cerrada. Tu progreso sigue en este dispositivo.'); hub(); break;
+  case 'gasave': GA().cloudPut(S).then(() => { toast('Guardado en la nube.', 'bee-wave'); hub(); }, () => toast('No se pudo guardar. Revisa tu conexión.')); break;
+ }
+}
+function gaCard() { // tarjeta de Perfil
+ const g = GA(); if (!g) return '';
+ const a = g.account, kid = S.ageG === 'kid';
+ if (a) {
+  const t = a.sync ? new Date(a.sync).toLocaleString('es-MX', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) : '';
+  return `<div class="card gacard on"><div class="gah"><span class="gag" aria-hidden="true">G</span><div><h3>Cuenta conectada</h3><p class="small">${esc(a.email || 'Google')}${t ? ` · guardado ${t}` : ''}</p></div></div>
+   <p class="small mute">Tu progreso se guarda en la nube: entra con la misma cuenta en otro dispositivo y sigues donde te quedaste.</p>
+   <div class="row"><button class="btn sm cy" data-act="gasave">Guardar ahora</button><button class="btn sm gh" data-act="gaout">Cerrar sesión</button></div></div>`;
+ }
+ return `<div class="card gacard"><h3>Guarda tu progreso</h3><p class="small">Entra con Google y juega en cualquier celular o computadora sin perder nada.${kid ? ' <b>Pide a un adulto</b> que inicie sesión con su cuenta.' : ''}</p><div class="gabtn"></div><p class="small mute">Solo usamos tu cuenta para guardar tu partida. No publicamos tu correo.</p></div>`;
+}
+function gaOb() { // tarjeta en "Jugador existente"
+ if (!GA()) return '';
+ return `<div class="ob-card gacard"><p><b>¿Jugaste con tu cuenta de Google?</b> Entra y recupera tu partida.</p><div class="gabtn"></div></div>`;
+}
+
 /* ================= Misión 3: Memoria ================= */
 function memory(p) {
  const pl = P[p], pairs = shuf(pl.pairs.map((x, i) => [...x, i])).slice(0, 6);
@@ -2118,17 +2195,17 @@ function onb(step) {
   case 'restore':
    B.innerHTML = `${logo}<div class="ob-mid"><h2>Recupera tu progreso</h2>
     ${hasSave() ? `<div class="ob-card"><p>Encontramos una partida en este dispositivo:</p><p><b>${RANKS[rank()][1]}</b> · ${nMs()} misiones · ${totStars()} estrellas</p><button class="obtn" data-act="obDone">CONTINUAR ESTA PARTIDA</button></div>` : ''}
-    <div class="ob-card"><p>¿Jugabas en otro dispositivo? Pega tu código de respaldo. Lo encuentras en <b>Perfil → Respaldo</b>.</p>
+    ${gaOb()}<div class="ob-card"><p>¿Jugabas en otro dispositivo? Pega tu código de respaldo. Lo encuentras en <b>Perfil → Respaldo</b>.</p>
     <label class="sr" for="bkIn">Código de respaldo</label><textarea id="bkIn" rows="3" placeholder="PANAL1.…"></textarea>
     <button class="obtn" data-act="obImport">RESTAURAR</button></div></div>${back('menu')}`;
-   break;
+   setTimeout(gaMount, 0); break;
   case 'welcome':
    B.innerHTML = `<div class="ob-scene" aria-hidden="true">${P.slice(0, 5).map((p, i) => `<span class="pl${p.ring ? ' ring' : ''} ob-pl${i}" style="${plStyle(p)}"></span>`).join('')}<img class="skin ob-hero" src="${A('bee-cheer')}" alt=""><img class="ob-h1" src="${A('honey')}" alt=""><img class="ob-h2" src="${A('honey')}" alt=""><img class="ob-h3" src="${A('star')}" alt=""></div>
     <img class="ob-logo sm" src="assets/logo-game.webp" alt="Panal Game AI"><h1 class="ob-t">¡Te damos la bienvenida!</h1><p class="ob-p">¡Tu aventura en Panal Game AI está a punto de comenzar!</p>
     <div class="ob-bottom"><button class="ob-link2" data-act="onb" data-to="restore">¿Tienes un código de respaldo?</button><button class="obtn" data-act="onb" data-to="privacy">CONTINUAR</button></div>${back('menu')}`;
    break;
   case 'privacy':
-   B.innerHTML = `<div class="ob-white"><p>Panal Game AI guarda tu progreso <b>solo en este dispositivo</b>. No te pedimos correo, contraseña ni cuenta, y no enviamos tus datos a ningún servidor.</p>
+   B.innerHTML = `<div class="ob-white"><p>Panal Game AI guarda tu progreso <b>en este dispositivo</b>. No necesitas cuenta para jugar. Si apareces en el ranking, envías una opinión o entras con Google, guardamos solo lo necesario para eso.</p>
     <button class="obtn" data-act="onb" data-to="mentor">DE ACUERDO</button><button class="ob-link2 dk" data-act="obPriv">POLÍTICA DE PRIVACIDAD</button></div>`;
    break;
   case 'mentor': case 'final': {
@@ -2167,10 +2244,15 @@ function onbDone() {
 function privModal() {
  modal(`<h2>Privacidad</h2><div style="text-align:start;display:grid;gap:10px;max-width:520px">
   <p><b>Qué guardamos:</b> tu progreso del juego (misiones, estrellas, miel, logros, apariencia, nombre de piloto y tus notas de la Biblioteca).</p>
-  <p><b>Dónde:</b> solo en el almacenamiento de este navegador. No hay cuentas ni servidores de Panal Game AI que reciban tus datos.</p>
+  <p><b>Dónde:</b> en el almacenamiento de este navegador o app.</p>
+  <p><b>Ranking (opcional):</b> si eliges aparecer, se comparten tu nombre de piloto, tu apariencia y tus puntos. Puedes quitarte en la pestaña Ranking.</p>
+  <p><b>Opiniones (opcional):</b> lo que escribes en el cuadro de opiniones lo lee solo el equipo de Panal Game AI, junto con tu nivel y planeta.</p>
+  <p><b>Cuenta de Google (opcional):</b> solo en juego.panallabs.com.mx. Guardamos un identificador de tu cuenta, tu correo (que no se publica) y una copia de tu partida para que la recuperes en otro dispositivo. Al cerrar sesión, la copia local sigue en tu dispositivo.</p>
+  <p><b>Avisos:</b> los recordatorios se programan en tu dispositivo; puedes apagarlos en la campana.</p>
   <p><b>Tu fecha de nacimiento</b> solo se usa para calcular tu rango de edad; la fecha en sí no se guarda.</p>
   <p><b>Enlaces externos:</b> las investigaciones de la Biblioteca abren sitios de otras organizaciones, con sus propias políticas.</p>
-  <p><b>Borrar:</b> en Perfil → Reiniciar progreso puedes borrar todo cuando quieras.</p></div><button class="btn" data-act="close">Entendido</button>`);
+  <p><b>Borrar:</b> en Perfil → Reiniciar progreso borras lo de este dispositivo. Para borrar tu cuenta y tu partida en la nube, escríbenos desde la página de privacidad.</p>
+  <p><a href="privacidad.html" target="_blank" rel="noopener">Política de privacidad completa</a></p></div><button class="btn" data-act="close">Entendido</button>`);
 }
 
 document.addEventListener('click', e => {
@@ -2218,6 +2300,7 @@ document.addEventListener('click', e => {
   case 'daily': dailyModal(); break;
   case 'claim': claimDaily(); break;
   case 'bp': bpOpen(); break;
+  case 'gacloud': case 'galocal': case 'gaout': case 'gasave': gaAct(a); break;
   case 'fbrate': case 'fbchip': case 'fbskip': case 'fbsend': case 'fbmine': case 'fbadmin': fbAct(a, b); break;
   case 'nt': case 'ntset': case 'ntread': case 'ntyes': case 'nton': case 'ntty': case 'nttest': case 'ntgo': ntAct(a, b); break;
   case 'bpclose': bpClose(); break;

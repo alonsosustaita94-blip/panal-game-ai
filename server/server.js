@@ -28,9 +28,32 @@ function player(req) { // "X-Player: id:clave". El primer uso registra la clave.
  const id = h.slice(0, i), key = h.slice(i + 1);
  if (!/^p[0-9a-f]{16}$/.test(id) || !/^[0-9a-f]{48}$/.test(key)) return null;
  const kh = hash(key), cur = keys.data[id];
- if (!cur) { keys.data[id] = kh; keys.save(); return id; }
- return crypto.timingSafeEqual(Buffer.from(cur), Buffer.from(kh)) ? id : null;
+ if (!cur) { keys.data[id] = [kh]; keys.save(); return id; }
+ const list = Array.isArray(cur) ? cur : [cur];
+ return list.some(h => crypto.timingSafeEqual(Buffer.from(h), Buffer.from(kh))) ? id : null;
 }
+function newKey(id) { // otra llave para el mismo jugador (un dispositivo nuevo)
+ const key = crypto.randomBytes(24).toString('hex'), cur = keys.data[id];
+ const list = Array.isArray(cur) ? cur : cur ? [cur] : [];
+ keys.data[id] = [...list, hash(key)].slice(-12); keys.save(); return key;
+}
+/* ---------- cuentas de Google ---------- */
+let CONFIG = {}; try { CONFIG = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8')); } catch (e) {}
+const GID = process.env.GOOGLE_CLIENT_ID || CONFIG.googleClientId || '';
+const accounts = store('accounts'); // sub de Google -> {id, email, at}
+async function verifyGoogle(cred) {
+ if (!GID || typeof cred !== 'string' || cred.length > 4096) return null;
+ const r = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(cred));
+ if (!r.ok) return null;
+ const t = await r.json();
+ if (t.aud !== GID || !['accounts.google.com', 'https://accounts.google.com'].includes(t.iss)) return null;
+ if (+t.exp * 1000 < Date.now() || String(t.email_verified) !== 'true' || !t.sub) return null;
+ return {sub: String(t.sub), email: String(t.email || '').slice(0, 120)};
+}
+const mask = e => { const [u, d] = String(e).split('@'); return d ? u.slice(0, 2) + '•••@' + d : ''; };
+/* ---------- progreso en la nube ---------- */
+const SAVES = path.join(DATA, 'saves'); fs.mkdirSync(SAVES, {recursive: true});
+const saveFile = id => path.join(SAVES, id + '.json');
 function isAdmin(req) {
  const a = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
  if (!ADMIN || !a || a.length !== ADMIN.length) return false;
@@ -64,13 +87,16 @@ setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (now -
 
 /* ---------- API ---------- */
 function send(res, code, obj, extra) { const b = obj == null ? '' : JSON.stringify(obj); res.writeHead(code, {'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...extra}); res.end(b); }
-function body(req) {
- return new Promise((ok, no) => { let s = ''; req.on('data', c => { s += c; if (s.length > 64000) { no(new Error('big')); req.destroy(); } }); req.on('end', () => { try { ok(JSON.parse(s || '{}')); } catch (e) { no(e); } }); });
+function body(req, max = 64000) {
+ return new Promise((ok, no) => { let s = ''; req.on('data', c => { s += c; if (s.length > max) { no(new Error('big')); req.destroy(); } }); req.on('end', () => { try { ok(JSON.parse(s || '{}')); } catch (e) { no(e); } }); });
 }
 async function api(req, res, url) {
  const [, , col, id] = url.pathname.split('/'); // /api/col/id
- if (!['ranking', 'feedback', 'health'].includes(col)) return send(res, 404, {error: 'no'});
+ if (!['ranking', 'feedback', 'health', 'config', 'auth', 'save'].includes(col)) return send(res, 404, {error: 'no'});
  if (col === 'health') return send(res, 200, {ok: true});
+ if (col === 'config') return send(res, 200, {googleClientId: GID});
+ if (col === 'auth') return auth(req, res, id);
+ if (col === 'save') return cloud(req, res, id);
  if (limited(req, req.method === 'GET' ? 240 : 40)) return send(res, 429, {error: 'despacio'});
  const st = store(col);
  if (!id) { // listas
@@ -91,6 +117,40 @@ async function api(req, res, url) {
   let d; try { d = await body(req); } catch (e) { return send(res, 400, {error: 'datos'}); }
   st.data[id] = col === 'ranking' ? cleanRank(d) : cleanFb(d); st.save();
   return send(res, 200, {ok: true});
+ }
+ send(res, 405, {error: 'no'});
+}
+
+async function auth(req, res, what) {
+ if (req.method !== 'POST') return send(res, 405, {error: 'no'});
+ if (limited(req, 20)) return send(res, 429, {error: 'despacio'});
+ const who = player(req);
+ if (what === 'logout') return send(res, 200, {ok: true});
+ if (what !== 'google') return send(res, 404, {error: 'no'});
+ let d; try { d = await body(req); } catch (e) { return send(res, 400, {error: 'datos'}); }
+ let g = null; try { g = await verifyGoogle(d.credential); } catch (e) {}
+ if (!g) return send(res, 401, {error: 'Google no confirmó la cuenta'});
+ const acc = accounts.data[g.sub];
+ if (acc) { // cuenta existente: este dispositivo recibe su propia llave
+  acc.email = g.email; acc.at = Date.now(); accounts.save();
+  const key = who === acc.id ? null : newKey(acc.id);
+  return send(res, 200, {id: acc.id, key, email: mask(g.email), isNew: false});
+ }
+ if (!who) return send(res, 403, {error: 'no'});
+ accounts.data[g.sub] = {id: who, email: g.email, at: Date.now(), created: Date.now()}; accounts.save();
+ return send(res, 200, {id: who, key: null, email: mask(g.email), isNew: true});
+}
+async function cloud(req, res, id) {
+ const who = player(req);
+ if (!id || who !== id) return send(res, 403, {error: 'no'});
+ const linked = Object.values(accounts.data).some(a => a.id === id);
+ if (!linked) return send(res, 403, {error: 'Inicia sesión con Google para guardar en la nube'});
+ if (req.method === 'GET') { fs.readFile(saveFile(id), 'utf8', (e, t) => { let v = null; try { v = e ? null : JSON.parse(t); } catch (x) {} send(res, 200, {data: v}); }); return; }
+ if (req.method === 'PUT') {
+  let d; try { d = await body(req, 600000); } catch (e) { return send(res, 400, {error: 'datos'}); }
+  if (!d || typeof d.state !== 'object' || typeof d.state.ms !== 'object') return send(res, 400, {error: 'datos'});
+  fs.mkdirSync(SAVES, {recursive: true}); const tmp = saveFile(id) + '.tmp'; fs.writeFileSync(tmp, JSON.stringify({state: d.state, at: Date.now()})); fs.renameSync(tmp, saveFile(id));
+  return send(res, 200, {ok: true, at: Date.now()});
  }
  send(res, 405, {error: 'no'});
 }
@@ -129,7 +189,7 @@ http.createServer((req, res) => {
  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
  if (url.pathname.startsWith('/api/')) {
   const o = req.headers.origin;
-  if (o && ORIGINS.includes(o)) { res.setHeader('Access-Control-Allow-Origin', o); res.setHeader('Vary', 'Origin'); res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Player, Authorization'); res.setHeader('Access-Control-Allow-Methods', 'GET, PUT, DELETE, OPTIONS'); }
+  if (o && ORIGINS.includes(o)) { res.setHeader('Access-Control-Allow-Origin', o); res.setHeader('Vary', 'Origin'); res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Player, Authorization'); res.setHeader('Access-Control-Allow-Methods', 'GET, PUT, POST, DELETE, OPTIONS'); }
   if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
   return api(req, res, url).catch(() => send(res, 500, {error: 'error'}));
  }

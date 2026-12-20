@@ -1,0 +1,25 @@
+{
+ "name": "panal-game-ai-app",
+ "version": "1.0.0",
+ "private": true,
+ "description": "Apps de Android e iPhone de Panal Game AI (Capacitor)",
+ "scripts": {
+  "www": "node scripts/build-www.js",
+  "sync": "npm run www && npx cap sync",
+  "android": "npm run sync && cd android && ./gradlew assembleDebug",
+  "android:release": "npm run sync && cd android && ./gradlew bundleRelease"
+ },
+ "dependencies": {
+  "@capacitor-community/speech-recognition": "^9.0.0",
+  "@capacitor/android": "^9.2.0",
+  "@capacitor/core": "^9.2.0",
+  "@capacitor/ios": "^9.2.0",
+  "@capacitor/local-notifications": "^9.0.1",
+  "@capacitor/splash-screen": "^9.0.2",
+  "@capacitor/status-bar": "^9.0.2"
+ },
+ "devDependencies": {
+  "@capacitor/assets": "^4.0.0",
+  "@capacitor/cli": "^9.2.0"
+ }
+}

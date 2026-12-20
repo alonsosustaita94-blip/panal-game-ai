@@ -1,0 +1,12 @@
+{
+ "appId": "mx.com.panallabs.game",
+ "appName": "Panal Game AI",
+ "webDir": "www",
+ "backgroundColor": "#0b0820",
+ "android": {"allowMixedContent": false},
+ "ios": {"contentInset": "never", "backgroundColor": "#0b0820"},
+ "plugins": {
+  "SplashScreen": {"launchShowDuration": 1200, "backgroundColor": "#0b0820", "showSpinner": false, "androidScaleType": "CENTER_INSIDE"},
+  "LocalNotifications": {"smallIcon": "ic_stat_bee", "iconColor": "#ffc21a"}
+ }
+}

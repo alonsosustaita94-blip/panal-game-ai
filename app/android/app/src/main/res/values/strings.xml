@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Panal Game AI</string>
+    <string name="title_activity_main">Panal Game AI</string>
+    <string name="package_name">mx.com.panallabs.game</string>
+    <string name="custom_url_scheme">mx.com.panallabs.game</string>
+</resources>

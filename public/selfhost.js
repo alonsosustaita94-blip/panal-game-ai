@@ -4,7 +4,7 @@
    hablando con la API del servidor del juego. */
 (() => {
  const host = location.hostname;
- const own = /(^|\.)panallabs\.com\.mx$/.test(host);
+ const own = /(^|\.)panallabs\.com\.mx$/.test(host) || /^panal-game\.[a-z0-9-]+\.workers\.dev$/.test(host);
  const app = !!window.Capacitor && !own;
  const dev = localStorage.getItem('panal-api-dev');
  if (window.claude && !own && !app) return; // dentro de Claude: no hace nada
